@@ -2540,6 +2540,34 @@ void MainWindow::updatePronounceAvailability()
   }
 }
 
+void MainWindow::applyDictionaryGroups( Config::Groups groups, bool reload )
+{
+  Config::Class next = cfg;
+  next.groups = std::move( groups );
+  if ( !next.getGroup( next.lastMainGroupId ) ) {
+    next.lastMainGroupId = GroupId::AllGroupId;
+  }
+  if ( !next.getGroup( next.lastPopupGroupId ) ) {
+    next.lastPopupGroupId = GroupId::AllGroupId;
+  }
+  // Publish only after the atomic config save succeeds.
+  Config::save( next );
+  cfg.groups = std::move( next.groups );
+  cfg.lastMainGroupId = next.lastMainGroupId;
+  cfg.lastPopupGroupId = next.lastPopupGroupId;
+  updateGroupList( reload );
+  for ( int i = 0; i < ui.tabWidget->count(); ++i ) {
+    auto & view = dynamic_cast< ArticleView & >( *ui.tabWidget->widget( i ) );
+    if ( &view != getCurrentArticleView() && !groupInstances.findGroup( view.getCurrentGroupId() ) ) {
+      view.setCurrentGroupId( GroupId::AllGroupId );
+    }
+  }
+  currentGroupChanged( groupList->currentIndex() );
+  if ( scanPopup ) {
+    scanPopup->refresh();
+  }
+}
+
 void MainWindow::editDictionaries( unsigned editDictionaryGroup )
 {
 #ifdef WITH_WEB_VIEWER
@@ -2577,21 +2605,22 @@ void MainWindow::editDictionaries( unsigned editDictionaryGroup )
     cfg.dictionariesDialogGeometry = newCfg.dictionariesDialogGeometry = dicts.saveGeometry();
 
     if ( dicts.areDictionariesChanged() || dicts.areGroupsChanged() ) {
+      for ( auto & group : newCfg.groups ) {
+        if ( const auto * previous = std::as_const( cfg ).getGroup( group.id ) ) {
+          group.mutedDictionaries = previous->mutedDictionaries;
+          group.popupMutedDictionaries = previous->popupMutedDictionaries;
+        }
+      }
+    }
+
+    if ( dicts.areGroupsChanged() && !dicts.areDictionariesChanged()
+         && cfg.dictionaryOrder == newCfg.dictionaryOrder && cfg.inactiveDictionaries == newCfg.inactiveDictionaries ) {
+      applyDictionaryGroups( std::move( newCfg.groups ), true );
+    }
+    else if ( dicts.areDictionariesChanged() || dicts.areGroupsChanged() ) {
       ftsIndexing.stopIndexing();
       ftsIndexing.clearDictionaries();
       headwordIndexing.stopIndexing();
-      // Set muted dictionaries from old groups
-      for ( auto & group : newCfg.groups ) {
-        unsigned id = group.id;
-        if ( id != GroupId::NoGroupId ) {
-          const Config::Group * grp = cfg.getGroup( id );
-          if ( grp ) {
-            group.mutedDictionaries      = grp->mutedDictionaries;
-            group.popupMutedDictionaries = grp->popupMutedDictionaries;
-          }
-        }
-      }
-
       cfg = newCfg;
 
       dictMap = Dictionary::dictToMap( dictionaries );
@@ -4944,7 +4973,9 @@ void MainWindow::openWebsiteInNewTab( QString name, QString url, QString dictId,
 bool MainWindow::startWebViewer()
 {
   if ( !webServer ) {
-    auto server = std::make_unique< LocalWebServer >( groupInstances, cfg );
+    auto server = std::make_unique< LocalWebServer >( groupInstances, cfg, [this]( Config::Groups groups ) {
+      applyDictionaryGroups( std::move( groups ), false );
+    } );
     if ( !server->listen() ) {
       return false;
     }

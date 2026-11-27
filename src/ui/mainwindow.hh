@@ -239,6 +239,7 @@ private:
   void applyProxySettings();
   void makeDictionaries();
   void updateStatusLine();
+  void applyDictionaryGroups( Config::Groups groups, bool reload );
   void updateGroupList( bool reload = true );
 
   void updatePronounceAvailability();

@@ -6,7 +6,7 @@ import re
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from browser_viewer import URL, WORD
 
@@ -21,6 +21,41 @@ def get(endpoint, expected_status=200, **params):
         assert response.status == expected_status, (url, response.status)
         assert response.headers.get_content_type() == "application/json"
         return json.load(response)
+
+
+def change_group(method, path, status, body=None, **headers):
+    request = Request(URL + "/api/v1/" + path, method=method,
+                      data=json.dumps(body).encode() if body is not None else None,
+                      headers={"Content-Type": "application/json", **headers})
+    try:
+        response = urlopen(request, timeout=10)
+    except HTTPError as error:
+        response = error
+    with response:
+        assert response.status == status, (method, path, response.status, response.read())
+        return json.load(response) if status != 204 else None
+
+
+def test_group_changes():
+    catalog = get("dictionaries")["dictionaries"]
+    ids = [d["id"] for d in reversed(catalog) if d["name"] in ("Browser fixture A", "Browser fixture B")]
+    assert len(ids) == 2
+    body = {"name": "Group API fixture", "dictionaryIds": ids}
+    change_group("POST", "groups", 403, body, Origin="https://example.org")
+    change_group("POST", "groups", 415, body, **{"Content-Type": "text/plain"})
+    change_group("POST", "groups", 404, dict(body, dictionaryIds=["unknown"]))
+    change_group("POST", "groups", 400, dict(body, dictionaryIds=ids * 2))
+    change_group("DELETE", "groups/" + str(get("groups")["groups"][0]["id"]), 403)
+    group = change_group("POST", "groups", 201, body)
+    path = "groups/" + str(group["id"])
+    try:
+        assert group in get("groups")["groups"]
+        assert [d["id"] for d in get("dictionaries", group=group["id"])["dictionaries"]] == ids
+        assert [a["dictionaryId"] for a in get("lookup", word=WORD, group=group["id"])["articles"]] == ids
+    finally:
+        change_group("DELETE", path, 204)
+    change_group("DELETE", path, 404)
+    assert get("lookup", 404, word=WORD, group=group["id"])["error"]
 
 
 def test_article_text():
@@ -125,6 +160,7 @@ def test_api():
 
 if __name__ == "__main__":
     test_api()
+    test_group_changes()
     test_article_text()
     test_split_entries()
     test_headwords()

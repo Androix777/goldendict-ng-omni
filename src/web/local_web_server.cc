@@ -69,9 +69,11 @@ QByteArray browserCss( QByteArray css )
 }
 } // namespace
 
-LocalWebServer::LocalWebServer( const Instances::Groups & groups, const Config::Class & config ):
+LocalWebServer::LocalWebServer( const Instances::Groups & groups, const Config::Class & config,
+                                std::function< void( Config::Groups ) > applyGroups ):
   groups( groups ),
-  config( config )
+  config( config ),
+  applyGroups( std::move( applyGroups ) )
 {
   #if QT_VERSION < QT_VERSION_CHECK( 6, 8, 0 )
   using ResponderArg = QHttpServerResponder &&;
@@ -81,6 +83,11 @@ LocalWebServer::LocalWebServer( const Instances::Groups & groups, const Config::
   auto handler = [ this ]( const QHttpServerRequest & request, ResponderArg responder ) {
     dispatch( request, std::move( responder ) );
   };
+  http.route( "/api/v1/groups", QHttpServerRequest::Method::Post, handler );
+  http.route( "/api/v1/groups/<arg>", QHttpServerRequest::Method::Delete,
+              [ handler ]( QString, const QHttpServerRequest & request, ResponderArg responder ) {
+                handler( request, static_cast< ResponderArg >( responder ) );
+              } );
   http.route( "/", QHttpServerRequest::Method::Get, handler );
   http.router()->addConverter( QMetaType::fromType< QUrl >(), ".+" );
   http.route( "/<arg>",
@@ -143,6 +150,16 @@ void LocalWebServer::dispatch( const QHttpServerRequest & request, QHttpServerRe
   }
   if ( !catalogAvailable || requests.children().size() > 48 ) {
     return reply.error( Status::ServiceUnavailable, "Dictionary server unavailable" );
+  }
+  if ( request.method() != QHttpServerRequest::Method::Get ) {
+    const auto origin = request.value( "Origin" );
+    if ( !origin.isEmpty() && origin != "http://" + authority ) {
+      return reply.error( Status::Forbidden, "Cross-origin group changes are forbidden" );
+    }
+    if ( target.hasQuery() ) {
+      return reply.error( Status::BadRequest, "Unexpected query parameters" );
+    }
+    return changeGroup( reply, request, path );
   }
   if ( isApi ) {
     return api( reply, path, formQuery( target ) );

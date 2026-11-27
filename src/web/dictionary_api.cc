@@ -141,6 +141,68 @@ void headwords( BrowserReply & reply, Dictionary::Class & dict, const QUrlQuery 
 }
 } // namespace
 
+void LocalWebServer::changeGroup( BrowserReply & reply, const QHttpServerRequest & request, const QString & path )
+{
+  Config::Groups updated = config.groups;
+  Config::Group group;
+  const bool create = request.method() == QHttpServerRequest::Method::Post;
+  if ( create ) {
+    if ( request.value( "Content-Type" ).split( ';' ).first().trimmed().toLower() != "application/json" ) {
+      return reply.error( Status::UnsupportedMediaType, "Expected application/json" );
+    }
+    const auto body = QJsonDocument::fromJson( request.body() ).object();
+    group.name = body.value( "name" ).toString().trimmed();
+    if ( body.size() != 2 || group.name.isEmpty() || !body.value( "dictionaryIds" ).isArray() ) {
+      return reply.error( Status::BadRequest, "Expected a nonempty name and a dictionaryIds array" );
+    }
+    const auto all = groups.findGroup( GroupId::AllGroupId );
+    if ( !all ) {
+      return reply.error( Status::ServiceUnavailable, "Dictionary catalog unavailable" );
+    }
+    const auto available = Dictionary::dictToMap( localDictionaries( *all, false ) );
+    QSet< QString > seen;
+    for ( const auto & value : body.value( "dictionaryIds" ).toArray() ) {
+      const QString id = value.toString();
+      if ( id.isEmpty() || seen.contains( id ) ) {
+        return reply.error( Status::BadRequest, "Expected distinct nonempty dictionary IDs" );
+      }
+      const auto dict = available.value( id.toStdString() );
+      if ( !dict ) {
+        return reply.error( Status::NotFound, "Unknown dictionary ID" );
+      }
+      seen.insert( id );
+      group.dictionaries.append( Config::DictionaryRef( id, QString::fromStdString( dict->getName() ) ) );
+    }
+    group.id = static_cast< unsigned >( qHash( group.name ) );
+    while ( !group.id || groups.findGroup( group.id ) ) {
+      ++group.id;
+    }
+    updated.append( group );
+  }
+  else {
+    quint32 id;
+    if ( !indexNumber( path.section( '/', -1 ), id ) || !request.body().isEmpty() ) {
+      return reply.error( Status::BadRequest, "Expected a numeric group ID and no body" );
+    }
+    if ( id == GroupId::AllGroupId ) {
+      return reply.error( Status::Forbidden, "The built-in All group cannot be deleted" );
+    }
+    if ( !updated.removeIf( [id]( const Config::Group & item ) { return item.id == id; } ) ) {
+      return reply.error( Status::NotFound, "Unknown group" );
+    }
+  }
+  try {
+    applyGroups( std::move( updated ) );
+  }
+  catch ( const Config::exCantWriteConfigFile & ) {
+    return reply.error( Status::InternalServerError, "Could not save the group configuration" );
+  }
+  if ( create ) {
+    return reply.json( Status::Created, { { "id", qint64( group.id ) }, { "name", group.name } } );
+  }
+  reply.send( Status::NoContent );
+}
+
 void LocalWebServer::api( BrowserReply & reply, const QString & path, const QUrlQuery & query )
 {
   if ( path == "/api/v1/groups" ) {

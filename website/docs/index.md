@@ -26,7 +26,7 @@ Select **Invert colors** to invert the reader and its illustrations. Your browse
 
 ## Local dictionary API
 
-The browser viewer also serves a read-only JSON API at `http://127.0.0.1:18742/api/v1/`. Starting or stopping the viewer controls both interfaces.
+The browser viewer also serves a local JSON API at `http://127.0.0.1:18742/api/v1/`. Starting or stopping the viewer controls both interfaces.
 
 | GET endpoint | Response |
 | --- | --- |
@@ -53,6 +53,18 @@ $result.articles | Select-Object dictionaryName, text, warnings
 A word with no matches returns HTTP 200 and an empty `articles` array. Missing or invalid parameters return 400, and an unknown group or unavailable dictionary returns 404. The server can return 503 while reloading its catalog and 504 when a lookup times out. Errors use a JSON object with an `error` message.
 
 GoldenDict renders text in its built-in Qt WebEngine using an isolated, off-screen page. Unrecognized CSS numbering styles use a decimal fallback and report `unsupported-css-counter`. An unsupported generated label expression reports `unsupported-css-content`. Up to two text renders can run concurrently. A busy renderer returns HTTP 503. A render that exceeds two minutes returns HTTP 504.
+
+### Managing groups
+
+Create a group with `POST /api/v1/groups` and `Content-Type: application/json`. The body contains a nonempty `name` and an ordered `dictionaryIds` array of distinct IDs from the dictionary catalog. An empty array creates an empty group.
+
+```json
+{"name":"Japanese reference","dictionaryIds":["id-from-catalog"]}
+```
+
+A successful creation returns HTTP 201 and an object with the group's numeric `id` and its `name`. Pass the ID as `group` to a lookup. Use `DELETE /api/v1/groups/ID` with an empty body to delete the group (204). Both operations save immediately. Deleting the selected group switches selection to All and keeps its dictionaries installed.
+
+Malformed input returns 400, an unknown ID returns 404, and a non-JSON POST returns 415. The server rejects deleting All and cross-origin writes with 403. While the desktop dictionary editor is open, the catalog returns 503.
 
 ### Finding a word in an unfamiliar dictionary
 

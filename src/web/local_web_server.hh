@@ -3,6 +3,7 @@
   #include "article_lookup.hh"
   #include "instances.hh"
   #include <QHttpServer>
+  #include <functional>
 
 class BrowserReply;
 class QJsonArray;
@@ -11,7 +12,8 @@ class QJsonArray;
 class LocalWebServer: public QObject
 {
 public:
-  LocalWebServer( const Instances::Groups & groups, const Config::Class & config );
+  LocalWebServer( const Instances::Groups & groups, const Config::Class & config,
+                  std::function< void( Config::Groups ) > applyGroups );
   ~LocalWebServer() override;
   bool listen();
   QUrl url() const;
@@ -19,6 +21,7 @@ public:
 
 private:
   void dispatch( const QHttpServerRequest & request, QHttpServerResponder && responder );
+  void changeGroup( BrowserReply & reply, const QHttpServerRequest & request, const QString & path );
   void lookup( BrowserReply & reply, const QUrl & url );
   void api( BrowserReply & reply, const QString & path, const QUrlQuery & query );
   void renderText( BrowserReply & reply, const QString & word, const QJsonArray & articles );
@@ -29,6 +32,7 @@ private:
 
   const Instances::Groups & groups;
   const Config::Class & config;
+  std::function< void( Config::Groups ) > applyGroups;
   QHttpServer http;
   QObject requests;
   unsigned activeTextRequests = 0;
