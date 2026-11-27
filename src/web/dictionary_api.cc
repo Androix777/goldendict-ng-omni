@@ -146,11 +146,15 @@ void LocalWebServer::changeGroup( BrowserReply & reply, const QHttpServerRequest
   Config::Groups updated = config.groups;
   Config::Group group;
   const bool create = request.method() == QHttpServerRequest::Method::Post;
-  if ( create ) {
+  const bool rename = request.method() == QHttpServerRequest::Method::Patch;
+  QJsonObject body;
+  if ( create || rename ) {
     if ( request.value( "Content-Type" ).split( ';' ).first().trimmed().toLower() != "application/json" ) {
       return reply.error( Status::UnsupportedMediaType, "Expected application/json" );
     }
-    const auto body = QJsonDocument::fromJson( request.body() ).object();
+    body = QJsonDocument::fromJson( request.body() ).object();
+  }
+  if ( create ) {
     group.name = body.value( "name" ).toString().trimmed();
     if ( body.size() != 2 || group.name.isEmpty() || !body.value( "dictionaryIds" ).isArray() ) {
       return reply.error( Status::BadRequest, "Expected a nonempty name and a dictionaryIds array" );
@@ -181,13 +185,39 @@ void LocalWebServer::changeGroup( BrowserReply & reply, const QHttpServerRequest
   }
   else {
     quint32 id;
-    if ( !indexNumber( path.section( '/', -1 ), id ) || !request.body().isEmpty() ) {
-      return reply.error( Status::BadRequest, "Expected a numeric group ID and no body" );
+    if ( !indexNumber( path.section( '/', -1 ), id ) || ( !rename && !request.body().isEmpty() ) ) {
+      return reply.error( Status::BadRequest,
+                          rename ? "Expected a numeric group ID" : "Expected a numeric group ID and no body" );
     }
     if ( id == GroupId::AllGroupId ) {
-      return reply.error( Status::Forbidden, "The built-in All group cannot be deleted" );
+      return reply.error( Status::Forbidden,
+                          rename ? "The built-in All group cannot be renamed" :
+                                   "The built-in All group cannot be deleted" );
     }
-    if ( !updated.removeIf( [id]( const Config::Group & item ) { return item.id == id; } ) ) {
+    const auto matchesId = [ id ]( const Config::Group & item ) {
+      return item.id == id;
+    };
+    if ( rename ) {
+      group.id   = id;
+      group.name = body.value( "name" ).toString().trimmed();
+      if ( body.size() != 1 || group.name.isEmpty() ) {
+        return reply.error( Status::BadRequest, "Expected a nonempty name" );
+      }
+      const auto existing = std::find_if( updated.begin(), updated.end(), matchesId );
+      if ( existing == updated.end() ) {
+        return reply.error( Status::NotFound, "Unknown group" );
+      }
+      if ( group.name == existing->name ) {
+        return reply.json( Status::Ok, { { "id", qint64( id ) }, { "name", group.name } } );
+      }
+      if ( std::any_of( groups.begin(), groups.end(), [ &group ]( const Instances::Group & item ) {
+             return item.id != group.id && item.name == group.name;
+           } ) ) {
+        return reply.error( Status::Conflict, "Group name already exists" );
+      }
+      existing->name = group.name;
+    }
+    else if ( !updated.removeIf( matchesId ) ) {
       return reply.error( Status::NotFound, "Unknown group" );
     }
   }
@@ -197,8 +227,9 @@ void LocalWebServer::changeGroup( BrowserReply & reply, const QHttpServerRequest
   catch ( const Config::exCantWriteConfigFile & ) {
     return reply.error( Status::InternalServerError, "Could not save the group configuration" );
   }
-  if ( create ) {
-    return reply.json( Status::Created, { { "id", qint64( group.id ) }, { "name", group.name } } );
+  if ( create || rename ) {
+    return reply.json( create ? Status::Created : Status::Ok,
+                       { { "id", qint64( group.id ) }, { "name", group.name } } );
   }
   reply.send( Status::NoContent );
 }

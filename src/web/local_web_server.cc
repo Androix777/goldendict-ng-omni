@@ -88,7 +88,8 @@ LocalWebServer::LocalWebServer( const Instances::Groups & groups, const Config::
     dispatch( request, std::move( responder ) );
   };
   http.route( "/api/v1/groups", QHttpServerRequest::Method::Post, handler );
-  http.route( "/api/v1/groups/<arg>", QHttpServerRequest::Method::Delete,
+  http.route( "/api/v1/groups/<arg>",
+              QHttpServerRequest::Method::Delete | QHttpServerRequest::Method::Patch,
               [ handler ]( QString, const QHttpServerRequest & request, ResponderArg responder ) {
                 handler( request, static_cast< ResponderArg >( responder ) );
               } );

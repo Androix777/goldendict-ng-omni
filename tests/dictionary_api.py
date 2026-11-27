@@ -45,16 +45,39 @@ def test_group_changes():
     change_group("POST", "groups", 415, body, **{"Content-Type": "text/plain"})
     change_group("POST", "groups", 404, dict(body, dictionaryIds=["unknown"]))
     change_group("POST", "groups", 400, dict(body, dictionaryIds=ids * 2))
-    change_group("DELETE", "groups/" + str(get("groups")["groups"][0]["id"]), 403)
+    all_group = get("groups")["groups"][0]
+    all_path = "groups/" + str(all_group["id"])
+    change_group("DELETE", all_path, 403)
+    change_group("PATCH", all_path, 403, {"name": "Renamed All"})
     group = change_group("POST", "groups", 201, body)
     path = "groups/" + str(group["id"])
     try:
-        assert group in get("groups")["groups"]
-        assert [d["id"] for d in get("dictionaries", group=group["id"])["dictionaries"]] == ids
-        assert [a["dictionaryId"] for a in get("lookup", word=WORD, group=group["id"])["articles"]] == ids
+        before = get("groups")["groups"]
+        contents = get("dictionaries", group=group["id"])["dictionaries"]
+        articles = get("lookup", word=WORD, group=group["id"])["articles"]
+        assert [d["id"] for d in contents] == ids
+        assert [a["dictionaryId"] for a in articles] == ids
+
+        name = {"name": "  Renamed group (日本語)  "}
+        change_group("PATCH", path, 403, name, Origin="https://example.org")
+        change_group("PATCH", path, 415, name, **{"Content-Type": "text/plain"})
+        change_group("PATCH", "groups/not-an-id", 400, name)
+        change_group("PATCH", path + "?unused=1", 400, name)
+        for invalid in ({}, {"name": " "}, {"name": 1}, dict(name, dictionaryIds=[])):
+            change_group("PATCH", path, 400, invalid)
+        change_group("PATCH", path, 409, {"name": all_group["name"]})
+        assert get("groups")["groups"] == before
+
+        renamed = {"id": group["id"], "name": name["name"].strip()}
+        assert change_group("PATCH", path, 200, name) == renamed
+        assert change_group("PATCH", path, 200, name) == renamed
+        assert get("groups")["groups"] == [renamed if g == group else g for g in before]
+        assert get("dictionaries", group=group["id"])["dictionaries"] == contents
+        assert get("lookup", word=WORD, group=group["id"])["articles"] == articles
     finally:
         change_group("DELETE", path, 204)
     change_group("DELETE", path, 404)
+    change_group("PATCH", path, 404, {"name": "Unknown group"})
     assert get("lookup", 404, word=WORD, group=group["id"])["error"]
 
 

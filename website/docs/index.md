@@ -62,9 +62,13 @@ Create a group with `POST /api/v1/groups` and `Content-Type: application/json`. 
 {"name":"Japanese reference","dictionaryIds":["id-from-catalog"]}
 ```
 
-A successful creation returns HTTP 201 and an object with the group's numeric `id` and its `name`. Pass the ID as `group` to a lookup. Use `DELETE /api/v1/groups/ID` with an empty body to delete the group (204). Both operations save immediately. Deleting the selected group switches selection to All and keeps its dictionaries installed.
+A successful creation returns HTTP 201 and an object with the group's numeric `id` and its `name`. Pass the ID as `group` to a lookup.
 
-Malformed input returns 400, an unknown ID returns 404, and a non-JSON POST returns 415. The server rejects deleting All and cross-origin writes with 403. While the desktop dictionary editor is open, the catalog returns 503.
+To rename a group, send `PATCH /api/v1/groups/ID` with `Content-Type: application/json` and a body such as `{"name":"Japanese · General"}`. A successful rename returns HTTP 200 with the same `id` and the new `name`. The group retains its dictionary order and enabled settings. A name already used by another group returns 409.
+
+Use `DELETE /api/v1/groups/ID` with an empty body to delete a group (204). Deleting the selected group switches selection to All and keeps its dictionaries installed. Group changes save immediately.
+
+Malformed input returns 400, an unknown ID returns 404, and an unsupported content type for POST or PATCH returns 415. The server rejects renaming or deleting All and cross-origin writes with 403. While the desktop dictionary editor is open, the catalog returns 503.
 
 ### Finding a word in an unfamiliar dictionary
 
