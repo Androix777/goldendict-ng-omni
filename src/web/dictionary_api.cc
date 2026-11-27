@@ -8,6 +8,8 @@
   #include <QJsonArray>
   #include <QUrlQuery>
   #include <algorithm>
+  #include <iterator>
+  #include <utility>
 
 namespace {
 bool validParameters( const QUrlQuery & query, QStringList allowed )
@@ -146,26 +148,76 @@ void LocalWebServer::changeGroup( BrowserReply & reply, const QHttpServerRequest
   Config::Groups updated = config.groups;
   Config::Group group;
   const bool create = request.method() == QHttpServerRequest::Method::Post;
-  const bool rename = request.method() == QHttpServerRequest::Method::Patch;
+  const bool patch  = request.method() == QHttpServerRequest::Method::Patch;
   QJsonObject body;
-  if ( create || rename ) {
+  if ( create || patch ) {
     if ( request.value( "Content-Type" ).split( ';' ).first().trimmed().toLower() != "application/json" ) {
       return reply.error( Status::UnsupportedMediaType, "Expected application/json" );
     }
     body = QJsonDocument::fromJson( request.body() ).object();
   }
-  if ( create ) {
-    group.name = body.value( "name" ).toString().trimmed();
-    if ( body.size() != 2 || group.name.isEmpty() || !body.value( "dictionaryIds" ).isArray() ) {
+
+  const bool hasName         = body.contains( "name" );
+  const bool hasDictionaries = body.contains( "dictionaryIds" );
+  const auto name            = body.value( "name" ).toString().trimmed();
+  const auto dictionaryIds   = body.value( "dictionaryIds" );
+  if ( create || patch ) {
+    const bool invalidName         = hasName && name.isEmpty();
+    const bool invalidDictionaries = hasDictionaries && !dictionaryIds.isArray();
+    const bool unknownFields       = body.size() != int( hasName ) + int( hasDictionaries );
+    if ( create && ( !hasName || !hasDictionaries || invalidName || invalidDictionaries || unknownFields ) ) {
       return reply.error( Status::BadRequest, "Expected a nonempty name and a dictionaryIds array" );
     }
+    if ( patch && ( body.isEmpty() || invalidName || invalidDictionaries || unknownFields ) ) {
+      return reply.error( Status::BadRequest, "Expected a nonempty name, a dictionaryIds array, or both" );
+    }
+  }
+
+  auto existing = updated.end();
+  if ( !create ) {
+    quint32 id;
+    if ( !indexNumber( path.section( '/', -1 ), id ) || ( !patch && !request.body().isEmpty() ) ) {
+      return reply.error( Status::BadRequest,
+                          patch ? "Expected a numeric group ID" : "Expected a numeric group ID and no body" );
+    }
+    if ( id == GroupId::AllGroupId ) {
+      return reply.error( Status::Forbidden,
+                          patch ? "The built-in All group cannot be updated" :
+                                  "The built-in All group cannot be deleted" );
+    }
+    const auto matchesId = [ id ]( const Config::Group & item ) {
+      return item.id == id;
+    };
+    if ( patch ) {
+      existing = std::find_if( updated.begin(), updated.end(), matchesId );
+      if ( existing == updated.end() ) {
+        return reply.error( Status::NotFound, "Unknown group" );
+      }
+      group = *existing;
+    }
+    else if ( !updated.removeIf( matchesId ) ) {
+      return reply.error( Status::NotFound, "Unknown group" );
+    }
+  }
+
+  if ( hasName && name != group.name ) {
+    if ( patch && std::any_of( groups.begin(), groups.end(), [ &group, &name ]( const Instances::Group & item ) {
+           return item.id != group.id && item.name == name;
+         } ) ) {
+      return reply.error( Status::Conflict, "Group name already exists" );
+    }
+    group.name = name;
+  }
+
+  if ( hasDictionaries ) {
     const auto all = groups.findGroup( GroupId::AllGroupId );
     if ( !all ) {
       return reply.error( Status::ServiceUnavailable, "Dictionary catalog unavailable" );
     }
     const auto available = Dictionary::dictToMap( localDictionaries( *all, false ) );
     QSet< QString > seen;
-    for ( const auto & value : body.value( "dictionaryIds" ).toArray() ) {
+    QList< Config::DictionaryRef > requested;
+    for ( const auto & value : dictionaryIds.toArray() ) {
       const QString id = value.toString();
       if ( id.isEmpty() || seen.contains( id ) ) {
         return reply.error( Status::BadRequest, "Expected distinct nonempty dictionary IDs" );
@@ -175,51 +227,39 @@ void LocalWebServer::changeGroup( BrowserReply & reply, const QHttpServerRequest
         return reply.error( Status::NotFound, "Unknown dictionary ID" );
       }
       seen.insert( id );
-      group.dictionaries.append( Config::DictionaryRef( id, QString::fromStdString( dict->getName() ) ) );
+      requested.append( Config::DictionaryRef( id, QString::fromStdString( dict->getName() ) ) );
     }
+
+    // Replace catalog dictionaries while retaining entries the local API cannot see.
+    QList< Config::DictionaryRef > dictionaries;
+    auto next = requested.cbegin();
+    for ( const auto & current : std::as_const( group.dictionaries ) ) {
+      if ( !available.contains( current.id.toStdString() ) ) {
+        dictionaries.append( current );
+      }
+      else if ( next != requested.cend() ) {
+        dictionaries.append( *next++ );
+      }
+    }
+    std::copy( next, requested.cend(), std::back_inserter( dictionaries ) );
+    group.dictionaries = std::move( dictionaries );
+  }
+
+  const auto result = [ &group ] {
+    return QJsonObject{ { "id", qint64( group.id ) }, { "name", group.name } };
+  };
+  if ( create ) {
     group.id = static_cast< unsigned >( qHash( group.name ) );
     while ( !group.id || groups.findGroup( group.id ) ) {
       ++group.id;
     }
     updated.append( group );
   }
-  else {
-    quint32 id;
-    if ( !indexNumber( path.section( '/', -1 ), id ) || ( !rename && !request.body().isEmpty() ) ) {
-      return reply.error( Status::BadRequest,
-                          rename ? "Expected a numeric group ID" : "Expected a numeric group ID and no body" );
+  else if ( patch ) {
+    if ( group == *existing ) {
+      return reply.json( Status::Ok, result() );
     }
-    if ( id == GroupId::AllGroupId ) {
-      return reply.error( Status::Forbidden,
-                          rename ? "The built-in All group cannot be renamed" :
-                                   "The built-in All group cannot be deleted" );
-    }
-    const auto matchesId = [ id ]( const Config::Group & item ) {
-      return item.id == id;
-    };
-    if ( rename ) {
-      group.id   = id;
-      group.name = body.value( "name" ).toString().trimmed();
-      if ( body.size() != 1 || group.name.isEmpty() ) {
-        return reply.error( Status::BadRequest, "Expected a nonempty name" );
-      }
-      const auto existing = std::find_if( updated.begin(), updated.end(), matchesId );
-      if ( existing == updated.end() ) {
-        return reply.error( Status::NotFound, "Unknown group" );
-      }
-      if ( group.name == existing->name ) {
-        return reply.json( Status::Ok, { { "id", qint64( id ) }, { "name", group.name } } );
-      }
-      if ( std::any_of( groups.begin(), groups.end(), [ &group ]( const Instances::Group & item ) {
-             return item.id != group.id && item.name == group.name;
-           } ) ) {
-        return reply.error( Status::Conflict, "Group name already exists" );
-      }
-      existing->name = group.name;
-    }
-    else if ( !updated.removeIf( matchesId ) ) {
-      return reply.error( Status::NotFound, "Unknown group" );
-    }
+    *existing = group;
   }
   try {
     applyGroups( std::move( updated ) );
@@ -227,9 +267,8 @@ void LocalWebServer::changeGroup( BrowserReply & reply, const QHttpServerRequest
   catch ( const Config::exCantWriteConfigFile & ) {
     return reply.error( Status::InternalServerError, "Could not save the group configuration" );
   }
-  if ( create || rename ) {
-    return reply.json( create ? Status::Created : Status::Ok,
-                       { { "id", qint64( group.id ) }, { "name", group.name } } );
+  if ( create || patch ) {
+    return reply.json( create ? Status::Created : Status::Ok, result() );
   }
   reply.send( Status::NoContent );
 }

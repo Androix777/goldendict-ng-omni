@@ -49,6 +49,7 @@ def test_group_changes():
     all_path = "groups/" + str(all_group["id"])
     change_group("DELETE", all_path, 403)
     change_group("PATCH", all_path, 403, {"name": "Renamed All"})
+    change_group("PATCH", all_path, 403, {"dictionaryIds": []})
     group = change_group("POST", "groups", 201, body)
     path = "groups/" + str(group["id"])
     try:
@@ -63,10 +64,13 @@ def test_group_changes():
         change_group("PATCH", path, 415, name, **{"Content-Type": "text/plain"})
         change_group("PATCH", "groups/not-an-id", 400, name)
         change_group("PATCH", path + "?unused=1", 400, name)
-        for invalid in ({}, {"name": " "}, {"name": 1}, dict(name, dictionaryIds=[])):
+        for invalid in ({}, {"name": " "}, {"name": 1}, {"dictionaryIds": ""}, {"dictionaryIds": ids * 2},
+                        {"dictionaryIds": [1]}, {"dictionaryIds": [], "extra": True}):
             change_group("PATCH", path, 400, invalid)
+        change_group("PATCH", path, 404, {"name": "Discarded name", "dictionaryIds": ["unknown"]})
         change_group("PATCH", path, 409, {"name": all_group["name"]})
         assert get("groups")["groups"] == before
+        assert get("dictionaries", group=group["id"])["dictionaries"] == contents
 
         renamed = {"id": group["id"], "name": name["name"].strip()}
         assert change_group("PATCH", path, 200, name) == renamed
@@ -74,6 +78,21 @@ def test_group_changes():
         assert get("groups")["groups"] == [renamed if g == group else g for g in before]
         assert get("dictionaries", group=group["id"])["dictionaries"] == contents
         assert get("lookup", word=WORD, group=group["id"])["articles"] == articles
+
+        members = {"dictionaryIds": ids[:1]}
+        assert change_group("PATCH", path, 200, members) == renamed
+        assert change_group("PATCH", path, 200, members) == renamed
+        assert get("dictionaries", group=group["id"])["dictionaries"] == contents[:1]
+        assert get("lookup", word=WORD, group=group["id"])["articles"] == articles[:1]
+        assert get("dictionaries")["dictionaries"] == catalog
+
+        assert change_group("PATCH", path, 200, {"dictionaryIds": []}) == renamed
+        assert get("dictionaries", group=group["id"])["dictionaries"] == []
+        restored = {"id": group["id"], "name": "Reordered fixture"}
+        assert change_group("PATCH", path, 200, {"name": restored["name"], "dictionaryIds": ids[::-1]}) == restored
+        assert get("groups")["groups"] == [restored if g == group else g for g in before]
+        assert get("dictionaries", group=group["id"])["dictionaries"] == contents[::-1]
+        assert get("lookup", word=WORD, group=group["id"])["articles"] == articles[::-1]
     finally:
         change_group("DELETE", path, 204)
     change_group("DELETE", path, 404)
