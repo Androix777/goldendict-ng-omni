@@ -17,6 +17,25 @@ window.addEventListener("storage", event => {
   if (event.key === inversionKey || event.key === null) restoreInversion();
 });
 
+const fontSize = document.getElementById("viewer-font-size");
+const fontSizeKey = "gd-viewer.font-size";
+function setFontSize(value) {
+  fontSize.value = [...fontSize.options].some(option => option.value === value) ? value : "100%";
+  document.getElementById("gd-viewer").style.setProperty("--viewer-article-scale", fontSize.value);
+}
+function restoreFontSize() {
+  try { setFontSize(localStorage.getItem(fontSizeKey)); } catch {}
+}
+restoreFontSize();
+fontSize.addEventListener("change", () => {
+  setFontSize(fontSize.value);
+  try { localStorage.setItem(fontSizeKey, fontSize.value); } catch {}
+});
+window.addEventListener("pageshow", restoreFontSize);
+window.addEventListener("storage", event => {
+  if (event.key === fontSizeKey || event.key === null) restoreFontSize();
+});
+
 // Parse each dictionary fragment independently. A malformed closing tag in one
 // entry must not swallow the search form or another dictionary's article.
 const group = document.querySelector("select[name=group]").value;

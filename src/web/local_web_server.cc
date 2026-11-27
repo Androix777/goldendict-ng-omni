@@ -36,7 +36,12 @@ QString pageStart( const QString & word, const Instances::Groups & groups, unsig
       "<title>%1</title><link rel=stylesheet href='/article.css'><link rel=stylesheet href='/viewer.css'><script nonce='%2' defer blocking=render src='/viewer.js'></script></head><body>"
       "<div id=gd-viewer><nav id=viewer-dictionaries aria-label='Dictionaries' hidden>"
       "<label for=viewer-dictionary>Dictionaries</label><select id=viewer-dictionary></select><ul></ul></nav>"
-      "<main><form action='/lookup'><input name=word type=search aria-label='Word' placeholder='Word' value=\"%3\" autofocus>"
+      "<main><div class=viewer-settings role=group aria-label='Reading settings'>"
+      "<label><input type=checkbox id=viewer-inversion autocomplete=off> Invert colors</label>"
+      "<label>Article font size <select id=viewer-font-size autocomplete=off>"
+      "<option>75%</option><option>90%</option><option selected>100%</option><option>110%</option>"
+      "<option>125%</option><option>150%</option><option>200%</option></select></label></div>"
+      "<form action='/lookup'><input name=word type=search aria-label='Word' placeholder='Word' value=\"%3\" autofocus>"
       "<select name=group aria-label='Dictionary group'>" )
       .arg( word.isEmpty() ? QStringLiteral( "GoldenDict" ) : word.toHtmlEscaped(),
             QString::fromLatin1( nonce ),
@@ -47,8 +52,7 @@ QString pageStart( const QString & word, const Instances::Groups & groups, unsig
               .arg( entry.id == group ? QStringLiteral( " selected" ) : QString(), entry.name.toHtmlEscaped() );
   }
   return page + "</select><button>Look up</button></form>"
-                "<label class=viewer-inversion><input type=checkbox id=viewer-inversion autocomplete=off> "
-                "Invert colors</label><audio id=pronunciation controls hidden></audio>";
+                "<audio id=pronunciation controls hidden></audio>";
 }
 
 void serveFile( BrowserReply & reply, const QString & fileName, const QByteArray & type )
